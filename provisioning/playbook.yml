@@ -2,6 +2,15 @@
 - name: Configure course browser console accounts on all explicit machines
   hosts: consoleusers
   become: true
+  gather_facts: false
+  pre_tasks:
+  - name: Require Ansible support for the Ubuntu 24.04 Python interpreter
+    assert:
+      that:
+      - ansible_version.full is version('2.16', '>=')
+      fail_msg: Ubuntu 24.04 uses Python 3.12. Provision this course with an Ansible
+        controller that supports Python 3.12 on target machines (ansible-core
+        2.16 or newer). Confirm the controller version with the platform administrator.
   roles:
   - trainee_access
 - name: Common intermediate DoS lab preparation
@@ -19,11 +28,11 @@
   - name: Require the platform inventory for cloud command logging
     assert:
       that:
-      - ansible_version.full is version('2.14', '>=')
+      - ansible_version.full is version('2.16', '>=')
       - '''man'' in hostvars'
       - global_sandbox_id is defined
       - global_pool_id is defined
-      fail_msg: Cloud command logging requires Ansible 2.14+, the generated MAN host,
+      fail_msg: This Ubuntu 24.04 course requires Ansible 2.16+, the generated MAN host,
         and platform sandbox/pool IDs.
     when: cadmus_enable_command_logging | bool
   roles:

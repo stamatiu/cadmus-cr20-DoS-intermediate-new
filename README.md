@@ -2,293 +2,188 @@
 
 ### Cyber Range sandbox definition and provisioning
 
-**Course:** CR-20 - Denial of Service (DoS)  
 **Level:** Intermediate  
 **Delivery:** Online, self-paced  
 **Course duration:** 24 hours over two weeks  
-**Technical source baseline:** v2.3.2 (December 2026)
+**Technical baseline:** CR-20 v2.3.2
 
-This repository provides the **sandbox topology, Ansible provisioning and lab software** for the [CADMUS](https://cybersecurity-training.cti.gr/) CR-20 training course. Learners investigate application-layer denial-of-service incidents, distinguish attack traffic from normal demand, apply web application firewall (WAF) controls, examine network and application telemetry, and produce evidence-based incident reports.
+This repository provides the **sandbox topology, Ansible provisioning and supporting software** for the CADMUS CR-20 course. The training focuses on recognizing application-layer denial-of-service incidents, examining real laboratory telemetry, applying protective controls and documenting an evidence-based response.
 
-The laboratory is designed for the CADMUS Cyber Range platform. It implements **one reusable sandbox architecture** supporting **six separate practical exercises**. The Moodle learning materials, knowledge quizzes and six Cyber Range training definitions are maintained as complementary course resources rather than duplicated in this Git repository.
-
-> **Training environment only.** Traffic generation, network inspection and protection experiments must run only in authorized, isolated lab environments. Do not direct the exercise tools at external services or networks.
+One reusable sandbox architecture supports **six separate Cyber Range exercises**. Their training-definition JSON files, the Moodle course and student submissions are managed separately from this repository.
 
 ## At a glance
 
-| Item | Implementation |
+| Component | Implementation |
 |---|---|
-| Sandbox identifier | `cr-wdos-int-001` in `topology.yml` |
-| Lab nodes | 4 Ubuntu 24.04 hosts plus a router |
-| Traffic analysis | Zeek, packet capture and Filebeat |
-| Application protection | Nginx, ModSecurity and OWASP Core Rule Set |
-| Central monitoring | Elasticsearch and Kibana |
-| Exercise support | Python tools for traffic, scenarios, measurements and evidence |
-| Learner evidence | Guided Markdown notes, technical records, captures and exported ZIPs |
+| Sandbox | `cr-wdos-int-001` |
+| Machines | Four Ubuntu 24.04 laboratory hosts and one router |
+| Web protection | Nginx, ModSecurity and OWASP Core Rule Set (CRS) |
+| Monitoring | Zeek, Filebeat, Elasticsearch and Kibana |
+| Practical work | Controlled traffic, analysis, mitigation and incident response |
+| Evidence | Logs, captures, guided Markdown notes and exportable ZIP files |
 | Learning platform | Moodle with six External Tool (LTI) activities |
-| Live integration | Requires a CADMUS training instance, sandbox pool and confirmed LTI settings |
 
-## 1. Architecture
+## 1. Laboratory architecture
 
 ```text
                       CADMUS Cyber Range
-                        sandbox network
-
-              WAN / internet-connection
-                         |
-                     router
-                    10.10.0.1
-                         |
-                dos-switch /24
-                   10.10.0.0/24
-                         |
-       +-----------------+-----------------+-----------------+
-       |                 |                 |                 |
-   attacker           web-waf           sensor             siem
-  10.10.0.40         10.10.0.30       10.10.0.20       10.10.0.10
-       |                 |                 |                 |
-  Traffic tools    Nginx + CRS       Zeek + PCAP       Elasticsearch
-                    ModSecurity       + Filebeat         + Kibana
-                    + Filebeat                            + evidence
+                              |
+                      router (10.10.0.1)
+                              |
+                      dos-switch /24
+                         10.10.0.0/24
+                              |
+       +----------------------+----------------------+
+       |                      |                      |
+   attacker                 web-waf                sensor
+  10.10.0.40               10.10.0.30             10.10.0.20
+  traffic tools         Nginx, WAF, CRS          Zeek, PCAP
+       |                 and Filebeat             Filebeat
+       +----------------------+----------------------+
+                              |
+                            siem
+                         10.10.0.10
+                  Elasticsearch, Kibana,
+                    evidence collection
 ```
 
-All four laboratory hosts use the `ubuntu-noble-x86_64` image in the supplied definition. The separate router connects the lab network. The CADMUS platform manages the control infrastructure, including any MAN services required for command logging.
-
-| Node | IP address | Flavor in the supplied definition | Function |
+| Node | Address | Flavor | Main role |
 |---|---|---|---|
-| `siem` | `10.10.0.10` | `standard.large` | Elasticsearch, Kibana, evidence collection and export |
-| `sensor` | `10.10.0.20` | `standard.small` | Packet capture, Zeek processing and telemetry forwarding |
-| `web-waf` | `10.10.0.30` | `standard.small` | Training web application, Nginx, ModSecurity, CRS and access/audit records |
-| `attacker` | `10.10.0.40` | `standard.small` | Bounded traffic generation for authorized experiments |
-| `router` | `10.10.0.1` | `standard.small` | Routing for the lab network |
+| `attacker` | `10.10.0.40` | `standard.small` | Authorized, bounded traffic generation |
+| `web-waf` | `10.10.0.30` | `standard.small` | Web application and application protection |
+| `sensor` | `10.10.0.20` | `standard.small` | Packet capture and Zeek observations |
+| `siem` | `10.10.0.10` | `standard.large` | Search, dashboards and evidence export |
+| `router` | `10.10.0.1` | `standard.small` | Laboratory routing |
 
-The example flavor configuration requires approximately **6 vCPUs, 24 GB RAM and 400 GB of disk** for the five explicitly defined nodes, excluding infrastructure overhead. Availability and resource limits must be confirmed on the target CADMUS installation before a pool is allocated.
+The provisioned image is `ubuntu-noble-x86_64`. Host names, groups, network mappings and flavors are declared in [`topology.yml`](topology.yml). Resource availability must be checked against the target CADMUS installation.
 
 ### Monitoring and evidence flow
 
 ```mermaid
 flowchart LR
-    A[Attacker VM] --> W[Web application and WAF]
-    W -->|Nginx and ModSecurity records| F[Filebeat]
-    S[Sensor VM] -->|PCAP and Zeek logs| Z[Filebeat]
-    F --> E[Elasticsearch on SIEM]
-    Z --> E
-    E --> K[Kibana dashboards]
-    W --> C[Evidence collection]
+    A[Attacker] --> W[Web application and WAF]
+    W -->|Application and WAF records| F[Filebeat]
+    S[Sensor and Zeek] -->|Network observations| F
+    F --> E[Elasticsearch]
+    E --> K[Kibana]
+    W --> C[Evidence collection on SIEM]
     S --> C
-    K --> L[Trainee investigation]
-    C --> N[Guided notes on SIEM]
-    N --> X[Evidence ZIP]
-    X --> M[Moodle evidence submission]
+    C --> N[Guided investigation notes]
+    N --> Z[Evidence ZIP]
+    Z --> M[Moodle submission]
 ```
 
 ## 2. Six practical exercises
 
-The **same sandbox definition** supports six separately imported Cyber Range training definitions. These JSON files are supplied in the separate CR-20 technical course package under `02_CR/training_definition/`.
+The same sandbox design supports six independently registered CADMUS training definitions.
 
-| Exercise | Focus | Estimated duration |
+| Stage | Training focus | Duration |
 |---|---|---|
-| `CR-DOS-01` | Check service health and establish normal traffic baseline | 180 min |
-| `CR-DOS-02` | Detect an application DoS incident using traffic, logs and dashboards | 180 min |
-| `CR-DOS-03` | Apply and evaluate protective controls and their impact on legitimate clients | 180 min |
-| `CR-DOS-04` | Investigate an incident, construct a timeline and document response | 180 min |
-| `CR-DOS-05` | Compare attacker and defender strategies across three rounds | 180 min |
-| `CR-DOS-06` | Respond to a mixed incident and prepare final evidence and report | 150 min |
+| `CR-DOS-01` | Verify lab readiness and establish a normal traffic baseline | 180 min |
+| `CR-DOS-02` | Detect and investigate an application-layer DoS incident | 180 min |
+| `CR-DOS-03` | Apply WAF controls and assess protective effects | 180 min |
+| `CR-DOS-04` | Reconstruct an incident timeline and response | 180 min |
+| `CR-DOS-05` | Compare attacker and defender strategies | 180 min |
+| `CR-DOS-06` | Complete a mixed-incident investigation and report | 150 min |
 
-Each exercise defines its own practical tasks and expected evidence. See `provisioning/files/stage_checks.json` for the stage-specific technical completion markers and required filenames. The CR training JSON files are **not part of this sandbox-source repository** and must be imported separately if they are not already registered on the platform.
+The individual `training_CR-DOS-01.json` through `training_CR-DOS-06.json` files are distributed in the separate CR-20 technical course package under `02_CR/training_definition/`. Stage-specific technical checks and note filenames are in [`stage_checks.json`](provisioning/files/stage_checks.json).
 
-The latest Moodle course is designed for **self-paced completion**. Knowledge checks are automatically graded. Practical progress and evidence submissions do not rely on trainer approval as a prerequisite. A completed Moodle submission does not, by itself, establish that every technical finding is correct.
+## 3. Software and design
 
-## 3. Software and design choices
+- **Nginx, ModSecurity and OWASP CRS:** configurable protection and controlled web-layer mitigation tests.
+- **Zeek and packet capture:** network observations and protocol-level evidence.
+- **Filebeat, Elasticsearch and Kibana:** centralized log ingestion, searches and dashboards.
+- **Python utilities:** test scenarios, measurements, mitigation profiles and evidence collection.
+- **Guided investigation:** `notes.py` presents stage-specific prompts, while `evidence.py` collects and exports records.
 
-- **Nginx + ModSecurity + OWASP CRS** provide baseline and protected profiles for controlled request filtering and application-rate experiments.
-- **Zeek** processes captured network traffic on the sensor, with Filebeat forwarding resulting records.
-- **Elasticsearch + Kibana** centralize observations and support searches and dashboards for investigation.
-- **Python lab tools** generate controlled workloads, collect observations, apply authorized protection profiles, capture records and export evidence.
-- **Guided evidence notes** help trainees interpret recorded data using concrete questions, without automatically inventing a security conclusion.
-- **Vendored CADMUS/CyberRangeCZ logging roles** support shell command logging when enabled. Upstream attribution and licenses are documented in [`THIRD_PARTY.md`](THIRD_PARTY.md).
+Component versions and configuration are maintained in [`provisioning/group_vars/all.yml`](provisioning/group_vars/all.yml). Vendored command-logging components and third-party acknowledgments are described in [`THIRD_PARTY.md`](THIRD_PARTY.md).
 
-Selected versions and settings are defined in [`provisioning/group_vars/all.yml`](provisioning/group_vars/all.yml). The supplied baseline specifies Elasticsearch/Filebeat `8.12.2` and Zeek image `zeek/zeek:8.1`. These are package settings, not a claim that the latest upstream versions have been tested.
-
-The experimental traffic and captures are constrained by the lab scripts and are intended only for the isolated course environment.
-
-## 4. Repository layout
+## 4. Repository structure
 
 ```text
-README.md                         Course overview and deployment guidance
-THIRD_PARTY.md                    Third-party roles, licensing and attribution
-topology.yml                      Lab hosts, router, networks, groups and addresses
+topology.yml                         Network, hosts and Ansible groups
+THIRD_PARTY.md                       Third-party attribution
 provisioning/
-  playbook.yml                    Main multi-stage Ansible provisioning
-  group_vars/all.yml              Shared lab settings and non-secret configuration
+  playbook.yml                       Main Ansible playbook
+  group_vars/all.yml                 Shared deployment settings
   files/
-    backend.py                    Training application
-    traffic.py                    Controlled application traffic
-    set_mitigation.py             WAF/Nginx protection profiles
-    modsecurity.conf              ModSecurity/CRS configuration
-    capture.py                    Packet capture workflow
-    capture_api.py                WAF-side capture and record export
-    bootstrap_siem.py             SIEM health and dashboard bootstrap
-    dashboards.ndjson             Kibana saved objects
-    filebeat-waf.yml              WAF log forwarding
-    filebeat-zeek.yml             Zeek log forwarding
-    evidence.py                   Collect and export technical evidence
-    notes.py                      Guided trainee investigation notes
-    verify_stage.py               Check technical stage prerequisites
-    stage_checks.json             Six-stage requirements and completion markers
-    ...                           Additional scenario and monitoring utilities
+    backend.py                       Laboratory web application
+    traffic.py                       Controlled traffic generation
+    modsecurity.conf                 WAF configuration
+    set_mitigation.py                Protection profiles
+    capture.py, capture_api.py       Capture and log collection
+    filebeat-waf.yml                 Web/WAF log forwarding
+    filebeat-zeek.yml                Zeek log forwarding
+    dashboards.ndjson                Kibana saved objects
+    stage_checks.json                Exercise checks and note filenames
+    verify_stage.py                  Technical stage verification
+    notes.py                         Guided evidence notes
+    evidence.py                      Evidence collection and ZIP export
+    ...                              Additional lab utilities
   roles/
-    trainee_access/               Trainee OS account and access setup
-    common/                       Shared packages, aliases and helpers
-    web_waf/                      Web service, WAF and log shipping
-    sensor/                       Zeek and network capture
-    siem/                         Elasticsearch, Kibana and dashboards
-    attacker/                     Controlled traffic tools
-    sandbox-logging*/             Vendored command-logging roles
-  templates/
-    siem-bootstrap.sh.j2          SIEM container bootstrap
+    trainee_access/                  Training-machine access
+    common/                          Shared configuration
+    web_waf/                         Web service and WAF
+    sensor/                          Network monitoring
+    siem/                            Central monitoring
+    attacker/                        Traffic generation
+    sandbox-logging*/                Command-logging roles
+  templates/                         Provisioning templates
 ```
 
 ## 5. Deploy on CADMUS Cyber Range
 
-### Prerequisites
+1. Obtain the required CADMUS designer/organizer permissions and confirm that the platform can access this Git repository.
+2. Check the image/flavor catalogue, resource capacity and the **Ansible Core 2.16+** requirement of the supplied `playbook.yml`.
+3. Register or select a sandbox definition using this repository and a **reviewed Git commit SHA**. Do not assume that an existing definition automatically follows changes on `main`.
+4. Check the topology and provisioning inventory, including platform-generated variables and MAN support if command logging is enabled.
+5. Create one test sandbox pool, then inspect the provisioning logs and application/monitoring services.
+6. Import or reuse the six individual CADMUS training definitions from the separate technical package.
+7. Create a training instance for `CR-DOS-01`, associate the appropriate sandbox pool and perform a learner-level pilot before enabling the other stages.
 
-1. An authorized CADMUS account with the appropriate sandbox designer and organizer permissions, or assistance from the platform administrator.
-2. Access to this Git repository from the CADMUS provisioning infrastructure.
-3. Availability of the Ubuntu 24.04 image, the configured flavors and sufficient pool capacity.
-4. **Ansible Core 2.16 or newer** on the provisioning controller, as required by the supplied `playbook.yml` for Python 3.12 targets.
-5. Platform-generated trainee SSH public-key input. When command logging is enabled, the MAN host and platform-provided sandbox/pool identifiers must also be available.
-6. Network access or internal mirrors for the required OS packages and pinned Docker images.
+Resource pools can be provisioned when needed instead of maintaining six simultaneously active laboratory environments. Pool reuse and allocation policies depend on the CADMUS installation.
 
-### Sandbox setup
+## 6. Learner evidence workflow
 
-1. In **Sandboxes > Definition**, register the Git URL:
-
-   ```text
-   https://github.com/stamatiu/cadmus-cr20-DoS-intermediate-new.git
-   ```
-
-2. Select the **full SHA of the reviewed Git commit**, rather than assuming that a pre-existing definition automatically follows subsequent changes on `main`.
-3. Verify that `topology.yml` is recognized and that host images, flavors and networks match the target site.
-4. Create a **test pool** from the reviewed definition and allocate only the resources needed for the initial CR-DOS-01 pilot.
-5. Inspect provisioning logs for successful Ansible, service-health and telemetry initialization before distributing access to trainees.
-6. Import the **six individual training JSON files** from the CR-20 technical package, or reuse the already released definitions if your account has access to them.
-7. Create a training instance for CR-DOS-01 and associate the appropriate sandbox pool. Repeat for later stages when the pilot is successful.
-
-> **Existing CADMUS registration:** Sandbox definition **41** has been used for CR-20 and points to this repository. Its displayed revision may still refer to an earlier commit. Confirm the effective revision with the CADMUS administrator before provisioning. Do not assume that editing GitHub updates an already allocated sandbox.
-
-The earlier testing pool was removed to conserve resources. This is separate from the Git source and training definitions, which can remain registered.
-
-### Resource conservation
-
-Start with a single CR-DOS-01 test pool. The six exercises share the same underlying sandbox architecture, so six simultaneous running pools are not necessary for initial integration testing. Whether a pool can be reused between training instances depends on the platform's scheduling and isolation rules. Confirm that behavior with the administrator.
-
-## 6. Trainee investigation and evidence
-
-Learners access their assigned sandbox through CADMUS and use the course-specific operating-system account defined in the provisioning settings and **private learner guidance**. Administrative credentials and passwords are intentionally not repeated in this public README.
-
-On the **SIEM VM**, run the tools below using the actual stage and run identifier from the exercise. The example uses a placeholder run ID.
+The exercise scripts are installed on the laboratory machines. On the **SIEM VM**, a trainee can run, using the run identifier assigned for the exercise:
 
 ```bash
-# Collect original evidence from the lab nodes
 python3 /opt/cr-dos/evidence.py sync --stage CR-DOS-01 --run-id YOUR_RUN_ID
-
-# List the editable and automatically generated evidence files
 python3 /opt/cr-dos/notes.py --stage CR-DOS-01 --list-files
-
-# Display the questions for one investigation note
 python3 /opt/cr-dos/notes.py --stage CR-DOS-01 --file baseline.md --show-guide
-
-# Open an interactive note entry for the same file
 python3 /opt/cr-dos/notes.py --stage CR-DOS-01 --file baseline.md
-
-# Package the collected records and written notes
 python3 /opt/cr-dos/evidence.py export --stage CR-DOS-01 --run-id YOUR_RUN_ID
 ```
 
-The exported file is written to:
+The export is stored as `~/exports/CR-DOS-01_YOUR_RUN_ID.zip`. Trainees must download this file to their own computer through a **platform-approved transfer method**, then submit it in Moodle. Exporting a ZIP inside the VM does not automatically transfer it to the trainee's computer.
+
+## 7. Moodle and Cyber Range integration
+
+The Moodle CR-20 course contains six **External Tool** activities. Each must be linked through the site's approved **LTI configuration** to the corresponding CADMUS training instance.
 
 ```text
-~/exports/CR-DOS-01_YOUR_RUN_ID.zip
+Moodle lesson and automated quiz
+                |
+       External Tool (LTI)
+                |
+      CADMUS training instance
+                |
+       Assigned sandbox and VMs
+                |
+      Export and download evidence
+                |
+       Moodle evidence submission
 ```
 
-The ZIP may include packet captures, application/WAF logs, Zeek observations, measured results, guided notes and stage-specific CSV files. Its exact contents depend on the completed exercise and collected observations. For example, incident and capstone stages can generate a timeline CSV, while the comparison stage can generate round-by-round data.
+The platform administrator must confirm LTI registration, trainee identity mapping, per-stage instance binding and any grade-return settings. The Moodle learning path is designed to be **self-paced**, without a discussion-forum requirement or instructor-approved progression. End-to-end launches and evidence transfers still require testing on the target installation.
 
-**Important:** Creating the evidence ZIP inside the sandbox does **not** automatically download it to the trainee's computer. The organizer must validate a supported file-transfer route, and the trainee must download the ZIP locally before the sandbox expires. The ZIP is then uploaded through the corresponding Moodle assignment.
+## Security and project information
 
-## 7. Moodle LMS and LTI integration
-
-The CADMUS CR-20 Moodle course contains six **External Tool** activities, one for each practical exercise. The intended flow is:
-
-```text
-Moodle lesson and knowledge quiz
-           |
-           v
-Moodle External Tool activity
-           |
-           v
-CADMUS training instance for CR-DOS-0X
-           |
-           v
-Assigned sandbox and exercise tasks
-           |
-           v
-Evidence export and local ZIP download
-           |
-           v
-Evidence submission back in Moodle
-```
-
-To activate these links, the LMS and Cyber Range administrators must confirm the site's approved LTI tool, learner-identity mapping and **stage-specific training-instance binding**. Never reuse an unrelated course's LTI instance ID, URL or secret. If grades are returned to Moodle, verify the score mapping and normalization before enabling it in production.
-
-The self-paced Moodle progression policy is authoritative for the learning course. The six Cyber Range JSONs remain authoritative for the technical exercise steps. **LTI launch, evidence transfer and full learner progression require end-to-end testing** on the target CADMUS/Moodle installation.
-
-## 8. Acceptance checks before releasing the course
-
-- [ ] The chosen CADMUS definition references the reviewed Git commit, not an outdated revision.
-- [ ] The sandbox allocates successfully with the target platform's Ansible version and logging inventory.
-- [ ] All four lab hosts and the router become accessible through the approved learner workflow.
-- [ ] The web application and WAF respond correctly in baseline and protected profiles.
-- [ ] Zeek captures traffic and Filebeat forwards WAF/Zeek records to Elasticsearch.
-- [ ] Kibana dashboards and time-filtered searches show real observations.
-- [ ] `notes.py` provides stage-specific guidance and preserves trainee entries.
-- [ ] `evidence.py sync` collects records and `evidence.py export` creates a valid ZIP.
-- [ ] The learner can download the ZIP to a local computer using an administrator-approved route.
-- [ ] Moodle launches CR-DOS-01 through the correct LTI binding and accepts its evidence submission.
-- [ ] The same checks are repeated for the remaining five exercises before general release.
-
-**Validation status:** Source/archive consistency checks and cross-package mapping have been performed. A complete live CR-20 deployment and Moodle-to-Cyber-Range trainee test are still required before describing this implementation as production validated.
-
-## 9. Troubleshooting and operational notes
-
-| Symptom | First checks |
-|---|---|
-| Definition shows an older revision | Compare the stored commit SHA with the intended Git commit. Ask the administrator whether a new definition or explicit revision update is required. |
-| Ansible fails early on Ubuntu 24.04 | Confirm Ansible Core 2.16+, platform inventory variables, MAN connectivity and the trainee public key. |
-| Services are running but Kibana is empty | Check clock synchronization, Filebeat containers, Zeek output and the Elasticsearch indices. |
-| Protected WAF mode does not block requests | Inspect `modsecurity.conf`, the selected protection profile, Nginx configuration and actual audit records. |
-| Evidence notes do not show questions | Check the deployed `/opt/cr-dos/notes.py` version and the installed `stage_checks.json`. |
-| Evidence ZIP exists but cannot be downloaded | Confirm the approved SIEM-to-browser/local-computer transfer mechanism with the organizer. |
-| Moodle cannot launch the exercise | Check the LTI tool registration, per-activity instance binding, sandbox pool and trainee authorization. |
-
-## 10. Security and maintenance
-
-- Keep production secrets, tokens, private keys and learner submissions out of Git history.
-- The repository contains training configuration intended for a controlled environment. Review the shared trainee-account configuration and rotate credentials before public deployment.
-- Use **pinned commits** for reproducible sandbox builds. Update definitions deliberately after code changes and record which commit each pilot used.
-- Review resource quotas before allocating pools. Remove unused pools when the platform administrator requests it.
-- Preserve the licenses of bundled third-party Ansible roles as documented in [`THIRD_PARTY.md`](THIRD_PARTY.md).
-
-## Related resources
-
-- [CADMUS CR-20 sandbox source repository](https://github.com/stamatiu/cadmus-cr20-DoS-intermediate-new)
-- [CADMUS Cyber Range portal](https://cr.cybersecurity-training.cti.gr/)
-- [CyberRangeCZ platform documentation](https://docs.platform.cyberrange.cz/)
-- [Example CADMUS CR-14 sandbox README](https://github.com/aradovanJava/cadmus-cr-14-sandbox-definition)
-
----
+Use this configuration **only in authorized and isolated training environments**. Keep passwords, tokens, private keys and trainee evidence out of public Git history. Rotate shared laboratory credentials before deployment, and refer to private trainee instructions for VM access details.
 
 **CADMUS - Cultivating Cybersecurity Defence Expertise with Mindful Readiness and Skills**  
-Co-funded by the European Union under the Digital Europe Programme, Grant Agreement **101190006**.
+Digital Europe Programme, Grant Agreement **101190006**.
 
-*Views and opinions expressed are those of the authors and do not necessarily reflect those of the European Union or the European Health and Digital Executive Agency (HaDEA). Neither the European Union nor the granting authority can be held responsible for them.*
+Related resources: [CADMUS](https://cybersecurity-training.cti.gr/) | [Cyber Range](https://cr.cybersecurity-training.cti.gr/) | [CyberRangeCZ documentation](https://docs.platform.cyberrange.cz/)
+
+*Views and opinions are those of the authors and do not necessarily reflect those of the European Union or the European Health and Digital Executive Agency (HaDEA). Neither the European Union nor the granting authority can be held responsible for them.*

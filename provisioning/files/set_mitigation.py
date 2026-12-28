@@ -47,7 +47,7 @@ def apply(profile,rate,burst,runid=None):
         else: path.unlink(missing_ok=True)
         raise
     Path('/opt/cr-dos/mitigation-profile.json').write_text(json.dumps({'profile':profile,'rate':rate,'burst':burst}))
-    result={'profile':{'profile':profile,'rate':rate,'burst':burst},'applied_utc':lab_api.utc(),'rejected_status':429,'nginx_test_and_reload':'passed'}
+    result={'profile':{'profile':profile,'rate':rate,'burst':burst},'applied_utc':lab_api.utc(),'rejected_status':429,'nginx_test_and_reload':'passed','nginx_config':path.read_text(),'modsecurity_config':Path('/etc/nginx/cr-dos/modsecurity.conf').read_text()}
     if runid:lab_api.publish(runid,'control',result)
     print(json.dumps(result))
 if __name__=='__main__':

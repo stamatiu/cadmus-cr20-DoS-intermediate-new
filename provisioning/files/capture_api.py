@@ -1,12 +1,16 @@
 #!/usr/bin/env python3
 """Private packet capture, shared schedules and bounded evidence file transfer."""
-import datetime,json,re,subprocess,tempfile,threading,time
+import datetime,json,os,re,subprocess,tempfile,threading,time
+from collections import deque
 from http.server import BaseHTTPRequestHandler,ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import urlsplit,parse_qs
 ROOT=Path('/var/lib/cr-dos/coordinator')
 PROFILE=Path('/opt/cr-dos/mitigation-profile.json')
 CONFIG=Path('/etc/nginx/sites-available/cr-dos.conf')
+MODSECURITY_CONFIG=Path('/etc/nginx/cr-dos/modsecurity.conf')
+ACCESS_LOG=Path('/var/log/nginx/cr_dos_access.json')
+AUDIT_LOG=Path('/var/log/nginx/cr_dos_modsecurity.json')
 NODES={'10.10.0.10':'siem','10.10.0.20':'sensor','10.10.0.30':'web-waf','10.10.0.40':'attacker','127.0.0.1':'web-waf'}
 DURATIONS={'incident':360,'drill':120,'capstone':900}
 LOCK=threading.Lock();STORE_LOCK=threading.Lock()
@@ -19,6 +23,39 @@ def filename(value):
 def utc():return datetime.datetime.now(datetime.timezone.utc).isoformat()
 def write(path,data):
     path.parent.mkdir(parents=True,exist_ok=True);temp=path.with_suffix('.tmp');temp.write_text(json.dumps(data,indent=2));temp.replace(path)
+def log_records(path,runid,audit=False,max_scan=8*1024*1024,max_records=3000,max_export=3*1024*1024):
+    """Return original run-labelled rows with explicit limits on collection coverage."""
+    result={'source':str(path),'available':path.exists(),'records':[],'record_ids':[],
+            'scan_budget_bytes':max_scan,'record_budget':max_records,'export_budget_bytes':max_export,
+            'scanned_bytes':0,'file_bytes':0,'beginning_omitted':False,
+            'matching_rows_seen':0,'matching_rows_omitted':0,'partial_or_invalid_lines':0}
+    if not result['available']:return result
+    with path.open('rb') as source:
+        info=os.fstat(source.fileno());generation=str(info.st_dev)+':'+str(info.st_ino)
+        source.seek(0,2);size=source.tell();start=max(0,size-max_scan);source.seek(start)
+        body=source.read(size-start)
+    result.update(file_bytes=size,scanned_bytes=len(body),beginning_omitted=start>0)
+    if start and body:
+        partial,separator,remainder=body.partition(b'\n');start+=len(partial)+len(separator);body=remainder
+    kept=deque();exported=0
+    position=start
+    for raw in body.splitlines(keepends=True):
+        row_id=generation+':'+str(position);position+=len(raw);line=raw.strip()
+        if not line.strip():continue
+        try:row=json.loads(line)
+        except (ValueError,UnicodeDecodeError):result['partial_or_invalid_lines']+=1;continue
+        if audit:
+            headers=row.get('transaction',{}).get('request',{}).get('headers',{})
+            matched=any(str(key).lower()=='x-cr-dos-run' and value==runid for key,value in headers.items())
+        else:matched=row.get('run_id')==runid
+        if not matched:continue
+        result['matching_rows_seen']+=1;amount=len(json.dumps(row).encode())
+        kept.append((amount,row_id,row));exported+=amount
+        while kept and (len(kept)>max_records or exported>max_export):
+            exported-=kept.popleft()[0];result['matching_rows_omitted']+=1
+    result['records']=[row for amount,row_id,row in kept]
+    result['record_ids']=[row_id for amount,row_id,row in kept]
+    return result
 class Handler(BaseHTTPRequestHandler):
     def reply(self,data):
         body=json.dumps(data).encode();self.send_response(200);self.send_header('Content-Type','application/json');self.send_header('Content-Length',str(len(body)));self.end_headers();self.wfile.write(body)
@@ -76,11 +113,12 @@ class Handler(BaseHTTPRequestHandler):
             if u.path=='/session':self.reply(json.loads((base/'session.json').read_text()))
             elif u.path=='/records':self.reply([json.loads(p.read_text()) for p in sorted((base/'records').glob('*.json'))])
             elif u.path=='/files':self.reply([{'node':p.parent.name,'name':p.name,'bytes':p.stat().st_size} for p in sorted((base/'files').glob('*/*.zip'))])
+            elif u.path=='/waf-records':self.reply({'run_id':runid,'collected_utc':utc(),'access':log_records(ACCESS_LOG,runid),'audit':log_records(AUDIT_LOG,runid,audit=True)})
             elif u.path=='/file':
                 node=q['node'][0]
                 if node not in set(NODES.values()):raise ValueError('The node name is invalid.')
                 body=(base/'files'/node/filename(q['name'][0])).read_bytes();self.send_response(200);self.send_header('Content-Type','application/zip');self.send_header('Content-Length',str(len(body)));self.end_headers();self.wfile.write(body)
-            elif u.path=='/snapshot':self.reply({'run_id':runid,'checked_utc':utc(),'profile':json.loads(PROFILE.read_text()),'nginx_config':CONFIG.read_text()})
+            elif u.path=='/snapshot':self.reply({'run_id':runid,'checked_utc':utc(),'profile':json.loads(PROFILE.read_text()),'nginx_config':CONFIG.read_text(),'modsecurity_config':MODSECURITY_CONFIG.read_text() if MODSECURITY_CONFIG.exists() else None})
             else:self.send_error(404)
         except (OSError,KeyError,ValueError,TypeError) as error:self.send_error(400,str(error))
     def capture(self,q):

@@ -13,6 +13,15 @@ def stamp(value):
     d=datetime.datetime.fromisoformat(value.replace('Z','+00:00'))
     require(d.tzinfo is not None,'Use an explicit timezone in the recorded timestamp.');return d
 def count(ids,filters):return get(ES+'/cr-dos-waf-*/_count',{'query':{'bool':{'filter':[{'terms':{'run_id':ids}}]+filters}}}).get('count',0)
+def inspection_check(runid,directory):
+    path=Path(directory)/'results'/runid/'modsecurity-audit.jsonl'
+    require(path.is_file(),'Collect the original content-inspection records with evidence.py sync after both harmless test requests.')
+    rows=[json.loads(line).get('transaction',{}) for line in path.read_text().splitlines() if line.strip()]
+    def matched(row):
+        headers=row.get('request',{}).get('headers',{})
+        return any(str(key).lower()=='x-cr-dos-run' and value==runid for key,value in headers.items()) and any(str(message.get('details',{}).get('ruleId','')).startswith('942') for message in row.get('messages',[]))
+    require(any(matched(row) and row.get('producer',{}).get('secrules_engine')=='DetectionOnly' and row.get('response',{}).get('http_code')==200 for row in rows),'The harmless inspection test needs a real rule match and HTTP 200 in baseline DetectionOnly mode. Stop the load, restore baseline, send the test request and collect again.')
+    require(any(matched(row) and row.get('producer',{}).get('secrules_engine') in ('Enabled','On') and row.get('response',{}).get('http_code')==403 for row in rows),'The harmless inspection test needs a real rule match and HTTP 403 in protected blocking mode. Stop the load, apply protected mode, send the test request and collect again. A 429 rate-limit response does not demonstrate content blocking.')
 def records_check(stage,task,runid,directory):
     path=Path(directory)/'records.json';require(path.is_file(),'First run evidence.py sync on SIEM to collect the original machine records.')
     records=json.loads(path.read_text());own=[r for r in records if r['run_id']==runid]
@@ -34,7 +43,9 @@ def records_check(stage,task,runid,directory):
         require(any(c['profile']['profile']=='protected' for c in controls),'Apply the protected configuration with --run-id so its actual time is recorded.')
         require(len([d for d in loads if d['completed']])>=2,'Collect completed tool results before and after protection.')
         require(len([d for d in observers if d['completed'] and d['samples']])>=2,'Collect independent client observations before and after protection.')
-        if task>=2:require(captured('slow'),'Collect a separate nonempty capture during the slow-header experiment.')
+        if task>=2:
+            require(captured('slow'),'Collect a separate nonempty capture during the slow-header experiment.')
+            inspection_check(runid,directory)
         if task==3:
             measurements=[json.loads(p.read_text()) for p in Path(directory).glob('metrics-*.json')]
             require(len(measurements)>=2,'Save at least two measurements with actual UTC bounds using evidence.py metrics.')

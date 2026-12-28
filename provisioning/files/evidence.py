@@ -3,6 +3,16 @@
 import argparse,csv,io,json,re,socket,time,urllib.parse,zipfile
 from pathlib import Path
 import lab_api,metrics
+def retain_log_rows(folder,name,detail):
+    """Keep earlier collections and distinguish identical requests by file offset."""
+    path=folder/name;identity=folder/(name+'.ids.json')
+    old=json.loads(identity.read_text()) if identity.exists() else []
+    rows=[json.loads(line) for line in path.read_text().splitlines() if line.strip()] if path.exists() else []
+    if len(old)!=len(rows):raise ValueError('The stored WAF rows and their collection identities disagree. Preserve these files and ask the organizer to inspect '+str(path)+'.')
+    seen=set(old)
+    for key,row in zip(detail['record_ids'],detail['records']):
+        if key not in seen:old.append(key);rows.append(row);seen.add(key)
+    path.write_text(''.join(json.dumps(row)+'\n' for row in rows));identity.write_text(json.dumps(old))
 def write_observations(records,path):
     lines=['# Collected observations','', 'These summaries use the original machine records. Explain their meaning in your own notes and refer to the actual intervals. They do not supply an incident conclusion.','']
     for r in records:
@@ -47,6 +57,16 @@ def sync(stage,runid):
         for item in lab_api.call('/files?'+q):
             if item['node']!='sensor':continue
             body=lab_api.call('/file?'+urllib.parse.urlencode({'run_id':value,'node':item['node'],'name':item['name']}));out=directory/'captures'/value/Path(item['name']).stem;out.mkdir(parents=True,exist_ok=True);extract(body,out)
+        waf=lab_api.call('/waf-records?'+q)
+        for key,name in [('access','web-access.jsonl'),('audit','modsecurity-audit.jsonl')]:
+            retain_log_rows(folder,name,waf[key])
+        coverage={key:{k:v for k,v in waf[key].items() if k not in ('records','record_ids')} for key in ('access','audit')}
+        manifest=folder/'waf-log-coverage.json';history=json.loads(manifest.read_text()).get('collections',[]) if manifest.exists() else []
+        history.append({'collected_utc':waf['collected_utc'],'logs':coverage})
+        manifest.write_text(json.dumps({'run_id':value,'collections':history},indent=2))
+        for key,detail in coverage.items():
+            if detail['beginning_omitted'] or detail['matching_rows_omitted'] or detail['partial_or_invalid_lines']:
+                print('The '+key+' log collection has limited coverage for '+value+'. Inspect results/'+value+'/waf-log-coverage.json and explain the limit in your notes. Collect after each experiment to preserve earlier rows.')
     write_observations(records,directory/'observations.md')
     facts=lab_api.call('/facts');(directory/'node-facts.json').write_text(json.dumps(facts,indent=2))
     lines=['# Actual machine and service checks','', 'Collection UTC: '+lab_api.utc(),'','Review the timestamps and any unavailable service. These values come from the machines; they are not example observations.','']
@@ -56,6 +76,7 @@ def sync(stage,runid):
         lines.append('')
     (directory/'health.md').write_text('\n'.join(lines))
     snapshot=lab_api.call('/snapshot?'+urllib.parse.urlencode({'run_id':runid}));(directory/'waf-snapshot.json').write_text(json.dumps(snapshot,indent=2));(directory/'nginx-final.conf').write_text(snapshot['nginx_config'])
+    if snapshot.get('modsecurity_config') is not None:(directory/'modsecurity-final.conf').write_text(snapshot['modsecurity_config'])
     (directory/'records.json').write_text(json.dumps(records,indent=2));(directory/'sessions.json').write_text(json.dumps(sessions,indent=2))
     events=[]
     for r in records:
